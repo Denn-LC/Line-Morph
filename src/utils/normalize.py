@@ -1,10 +1,13 @@
 import sqlite3
+from contextlib import closing
+from dataclasses import dataclass
+
 import matplotlib.pyplot as plt
 import numpy as np
-
-from dataclasses import dataclass
 from astropy.io import fits
-from contextlib import closing
+
+from utils.snapshot import publish_snapshot
+
 
 @dataclass
 class NormalizedSpectrum:
@@ -26,7 +29,7 @@ def normalize(
 ):
     with fits.open(path) as hdus:
         data = hdus["TELLURIC_DATA"].data
-        wavelength = np.asarray(data["lambda"], dtype = float) * 1000  # convert µm to nm
+        wavelength = np.asarray(data["lambda"], dtype = float) * 1000  # µm to nm
         flux = np.asarray(data["cflux"], dtype = float)
 
     lo, hi = window
@@ -40,8 +43,6 @@ def normalize(
 
     finite_flux = np.isfinite(flux)
     fit_pixels = finite_flux.copy()
-
-    # excluded line pixels stay in the spectrum and are not part of the fit
     for lo, hi in exclude:
         fit_pixels &= (wavelength < lo) | (wavelength > hi)
 
@@ -53,7 +54,6 @@ def normalize(
 
         coefficients = np.polyfit(x[fit_pixels], flux[fit_pixels], degree)
         continuum = np.polyval(coefficients, x)
-
         residuals = flux - continuum
         scatter = residuals[fit_pixels].std()
 
@@ -62,7 +62,6 @@ def normalize(
             break
 
         next_pixels = fit_pixels & (np.abs(residuals) <= sigma * scatter)
-
         if np.array_equal(next_pixels, fit_pixels):
             converged = True
             break
@@ -72,14 +71,14 @@ def normalize(
 
         fit_pixels = next_pixels
 
-    if np.any(~np.isfinite(continuum) | (continuum <= 0)): # if any continuum value is non-finite, zero, or negative, reject the fit
+    if np.any(~np.isfinite(continuum) | (continuum <= 0)):
         raise ValueError(f"{path}: fitted continuum must be finite and positive")
 
     normalized_flux = np.full_like(flux, np.nan)
     normalized_flux[finite_flux] = flux[finite_flux] / continuum[finite_flux]
 
     return NormalizedSpectrum(
-        wavelength=wavelength,
+        wavelength = wavelength,
         flux = flux,
         continuum = continuum,
         normalized_flux = normalized_flux,
@@ -138,11 +137,14 @@ def save_normalized_spectrum(spectrum, star_id, product_id, corrected_path):
             ),
         )
 
+    publish_snapshot()
+
+
 def plot_normalization(spectrum, title = "He I 1083 nm"):
     wave = spectrum.wavelength
     used = spectrum.fit_pixels
 
-    fig, (ax_fit, ax_profile) = plt.subplots(2, 1, sharex=True)
+    fig, (ax_fit, ax_profile) = plt.subplots(2, 1, sharex = True)
 
     ax_fit.plot(wave, spectrum.flux, label = "Corrected flux")
     ax_fit.plot(wave, spectrum.continuum, label = "Continuum")
@@ -151,7 +153,7 @@ def plot_normalization(spectrum, title = "He I 1083 nm"):
     ax_fit.legend()
 
     ax_profile.plot(wave, spectrum.normalized_flux)
-    ax_profile.axhline(1, linestyle = "--")
+    ax_profile.axhline(1, color = "0.5", linestyle = "--")
     ax_profile.set(xlabel = "Wavelength (nm)", ylabel = "Normalised flux")
 
     fig.tight_layout()
